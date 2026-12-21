@@ -1382,16 +1382,28 @@ public class CoopeCargaFiles {
         int newSocios = 0;
         int formatErrors = 0;
 
+        int emailsSkipped = 0;
+
         java.util.Set<String> seenDocume = new java.util.HashSet<>();
         java.util.Set<String> existingSocios = new java.util.HashSet<>();
+        // e-mail (lower case) -> CODEMPLEADO that owns it, from COOPESOCIOS (EMAILEMPLEADO and EMAILEMPLEADO2)
+        // and then from the records of this file. Both columns have unique indexes.
+        java.util.Map<String, String> emailOwners = new java.util.HashMap<>();
 
-        // 1. Retrieve all existing CodEmpleado from COOPESOCIOS to check matching records
+        // 1. Retrieve all existing CodEmpleado and e-mails from COOPESOCIOS to check matching records
         try (Statement stmt = con.createStatement();
-             ResultSet rs = stmt.executeQuery("SELECT TRIM(CODEMPLEADO) FROM COOPESOCIOS")) {
+             ResultSet rs = stmt.executeQuery("SELECT TRIM(CODEMPLEADO), LOWER(TRIM(EMAILEMPLEADO)), LOWER(TRIM(EMAILEMPLEADO2)) FROM COOPESOCIOS")) {
             while (rs.next()) {
                 String cod = rs.getString(1);
                 if (cod != null) {
-                    existingSocios.add(cod.trim());
+                    cod = cod.trim();
+                    existingSocios.add(cod);
+                    for (int c = 2; c <= 3; c++) {
+                        String mail = rs.getString(c);
+                        if (mail != null && !mail.isEmpty()) {
+                            emailOwners.put(mail, cod);
+                        }
+                    }
                 }
             }
         } catch (SQLException e) {
@@ -1490,6 +1502,22 @@ public class CoopeCargaFiles {
 
                 // Valid record, add to list
                 CoopeSocioPersonal socioRec = new CoopeSocioPersonal(parts);
+
+                // E-mail (EMAILEMPLEADO2): stored lower case. If another socio already uses it (in COOPESOCIOS or
+                // earlier in this file) only the e-mail is skipped and logged, the rest of the record is loaded.
+                String email = socioRec.getEmailempleado2().toLowerCase();
+                if (!email.isEmpty()) {
+                    String owner = emailOwners.get(email);
+                    if (owner != null && !owner.equals(docume)) {
+                        logger.warn("E-mail '" + email + "' already used by socio " + owner + ", skipped for CODEMPLEADO " + docume);
+                        emailsSkipped++;
+                        email = "";
+                    } else {
+                        emailOwners.put(email, docume);
+                    }
+                }
+                socioRec.setEmailempleado2(email);
+
                 validRecords.add(socioRec);
 
                 // DOCUME not in COOPESOCIOS yet: the socio will be created
@@ -1505,35 +1533,35 @@ public class CoopeCargaFiles {
 
         // 3. Batch insert valid records into temporary DB2 table
         if (!validRecords.isEmpty()) {
-            String insertSql = "INSERT INTO COOPESOCIOSTEMPPERSONAL (DOCUME, TIPDID, DOCIDE, APEPAT, " +
-                "APEMAT, NOMBRE, DIRECC, LOCALI, PROVIN, DEPART, NCOMPL, NOMBC2, TELCEL, NACION, " +
-                "CCIUDA, NOMCON, DNICY, ESTCIV, CARGAM, OFICIO, SECTO1) " +
+            String insertSql = "INSERT INTO COOPESOCIOSTEMPPERSONAL (CODEMPLEADO, TIPODOCID, DOCIDNRO, APELLIDOPAT, " +
+                "APELLIDOMAT, NOMBRES, DIRECCION, DISTRITO, PROVINCIA, DEPARTAMENTO, UBICACION, EMAILEMPLEADO2, " +
+                "CELULAR, NACIONALIDAD, CIUDAD, NOMBRECONYUGE, DNICONYUGE, ESTADOCIVIL, CARGAFAMILIAR, PROFESION, NHIJOS) " +
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
             try (PreparedStatement ps = con.prepareStatement(insertSql)) {
                 int count = 0;
                 for (CoopeSocioPersonal rec : validRecords) {
-                    ps.setString(1, rec.getDocume());
-                    setNullableString(ps, 2, rec.getTipdid());
-                    setNullableString(ps, 3, rec.getDocide());
-                    setNullableString(ps, 4, rec.getApepat());
-                    setNullableString(ps, 5, rec.getApemat());
-                    setNullableString(ps, 6, rec.getNombre());
-                    setNullableString(ps, 7, rec.getDirecc());
-                    setNullableString(ps, 8, rec.getLocali());
-                    setNullableString(ps, 9, rec.getProvin());
-                    setNullableString(ps, 10, rec.getDepart());
-                    setNullableString(ps, 11, rec.getNcompl());
-                    setNullableString(ps, 12, rec.getNombc2());
-                    setNullableString(ps, 13, rec.getTelcel());
-                    setNullableString(ps, 14, rec.getNacion());
-                    setNullableString(ps, 15, rec.getCciuda());
-                    setNullableString(ps, 16, rec.getNomcon());
-                    setNullableString(ps, 17, rec.getDnicy());
-                    setNullableString(ps, 18, rec.getEstciv());
-                    setNullableString(ps, 19, rec.getCargam());
-                    setNullableString(ps, 20, rec.getOficio());
-                    setNullableString(ps, 21, rec.getSecto1());
+                    ps.setString(1, rec.getCodempleado());
+                    setNullableString(ps, 2, rec.getTipodocid());
+                    setNullableString(ps, 3, rec.getDocidnro());
+                    setNullableString(ps, 4, rec.getApellidopat());
+                    setNullableString(ps, 5, rec.getApellidomat());
+                    setNullableString(ps, 6, rec.getNombres());
+                    setNullableString(ps, 7, rec.getDireccion());
+                    setNullableString(ps, 8, rec.getDistrito());
+                    setNullableString(ps, 9, rec.getProvincia());
+                    setNullableString(ps, 10, rec.getDepartamento());
+                    setNullableString(ps, 11, rec.getUbicacion());
+                    setNullableString(ps, 12, rec.getEmailempleado2());
+                    setNullableString(ps, 13, rec.getCelular());
+                    setNullableString(ps, 14, rec.getNacionalidad());
+                    setNullableString(ps, 15, rec.getCiudad());
+                    setNullableString(ps, 16, rec.getNombreconyuge());
+                    setNullableString(ps, 17, rec.getDniconyuge());
+                    setNullableString(ps, 18, rec.getEstadocivil());
+                    setNullableInt(ps, 19, rec.getCargafamiliar());
+                    setNullableString(ps, 20, rec.getProfesion());
+                    setNullableInt(ps, 21, rec.getNhijos());
 
                     ps.addBatch();
                     count++;
@@ -1585,6 +1613,8 @@ public class CoopeCargaFiles {
         logger.info("Records rejected: " + recordsRejected);
         logger.info("Duplicate records: " + duplicateRecords);
         logger.info("New socios added: " + newSocios);
+        logger.info("New socios skipped (no valid e-mail): " + (newSocioRecords.size() - newSocios));
+        logger.info("E-mails skipped (already used by another socio): " + emailsSkipped);
         logger.info("Format errors: " + formatErrors);
         logger.info("===============================================");
         return spOk;
@@ -1613,29 +1643,33 @@ public class CoopeCargaFiles {
             "INBLUEPAGES, ACTIVO, ISADMIN, UUID) VALUES (?, ?, ?, ?, FALSE, TRUE, FALSE, ?)";
 
         int inserted = 0;
+        int skipped = 0;
         try (PreparedStatement ps = con.prepareStatement(sql)) {
             for (CoopeSocioPersonal rec : newSocioRecords) {
-                // Full name: NCOMPL, or APEPAT APEMAT NOMBRE when NCOMPL is empty
-                String nombre = rec.getNcompl();
+                // In datsoc.txt the e-mail column (EMAILEMPLEADO2) also carries the e-mail of a new socio, which
+                // becomes its EMAILEMPLEADO (NOT NULL, unique). Without a valid, unused e-mail the socio is
+                // not created: it is logged and the load goes on.
+                String email = rec.getEmailempleado2();
+                email = (email != null && email.contains("@")) ? email.toLowerCase() : null;
+                if (email == null) {
+                    logger.warn("New socio CODEMPLEADO " + rec.getCodempleado() + " not added: no valid e-mail in the file (missing, without '@' or already used by another socio)");
+                    skipped++;
+                    continue;
+                }
+
+                // Full name: UBICACION (NCOMPL), or APELLIDOPAT APELLIDOMAT NOMBRES when it is empty
+                String nombre = rec.getUbicacion();
                 if (nombre == null || nombre.isEmpty()) {
-                    nombre = (nvl(rec.getApepat()) + " " + nvl(rec.getApemat()) + " " + nvl(rec.getNombre())).replaceAll("\\s+", " ").trim();
+                    nombre = (nvl(rec.getApellidopat()) + " " + nvl(rec.getApellidomat()) + " " + nvl(rec.getNombres())).replaceAll("\\s+", " ").trim();
                 }
                 if (nombre.isEmpty()) {
-                    nombre = rec.getDocume();
+                    nombre = rec.getCodempleado();
                 }
 
-                // In datsoc.txt the NOMBC2 column carries the socio e-mail address
-                String email = rec.getNombc2();
-                email = (email != null && email.contains("@")) ? email.toLowerCase() : null;
-
-                ps.setString(1, rec.getDocume());
+                ps.setString(1, rec.getCodempleado());
                 ps.setString(2, codPais);
                 ps.setString(3, nombre);
-                if (email == null) {
-                    ps.setNull(4, Types.CHAR);
-                } else {
-                    ps.setString(4, email);
-                }
+                ps.setString(4, email);
                 ps.setString(5, java.util.UUID.randomUUID().toString());
                 ps.addBatch();
                 inserted++;
@@ -1645,12 +1679,24 @@ public class CoopeCargaFiles {
             }
             ps.executeBatch();
         }
-        logger.info("New socios inserted into COOPESOCIOS: " + inserted);
+        logger.info("New socios inserted into COOPESOCIOS: " + inserted + ", skipped (no valid e-mail): " + skipped);
         return inserted;
     }
 
     private static String nvl(String value) {
         return value == null ? "" : value;
+    }
+
+    /** INTEGER column filled from a text field: empty or non numeric -> NULL. */
+    private void setNullableInt(PreparedStatement ps, int paramIndex, String value) throws SQLException {
+        if (value != null && value.matches("[0-9]{1,9}")) {
+            ps.setInt(paramIndex, Integer.parseInt(value));
+        } else {
+            if (value != null && !value.isEmpty()) {
+                logger.warn("Non numeric value '" + value + "' stored as NULL (parameter " + paramIndex + ")");
+            }
+            ps.setNull(paramIndex, Types.INTEGER);
+        }
     }
 
     private void setNullableString(PreparedStatement ps, int paramIndex, String value) throws SQLException {
@@ -1661,28 +1707,29 @@ public class CoopeCargaFiles {
         }
     }
 
+    // Same size as the COOPESOCIOSTEMPPERSONAL columns (bytes, UTF-8 database), in file order
     private static final int[] MAX_LENGTHS = {
-        6,  // DOCUME
-        1,  // TIPDID
-        11, // DOCIDE
-        20, // APEPAT
-        20, // APEMAT
-        30, // NOMBRE
-        80, // DIRECC
-        40, // LOCALI
-        40, // PROVIN
-        40, // DEPART
-        60, // NCOMPL
-        50, // NOMBC2
-        9,  // TELCEL
-        1,  // NACION
-        6,  // CCIUDA
-        40, // NOMCON
-        8,  // DNICY
-        1,  // ESTCIV
-        2,  // CARGAM
-        20, // OFICIO
-        2   // SECTO1
+        6,  // CODEMPLEADO (file contract; the column is CHAR(15))
+        1,  // TIPODOCID
+        11, // DOCIDNRO
+        20, // APELLIDOPAT
+        20, // APELLIDOMAT
+        30, // NOMBRES
+        80, // DIRECCION
+        40, // DISTRITO
+        40, // PROVINCIA
+        40, // DEPARTAMENTO
+        60, // UBICACION
+        70, // EMAILEMPLEADO2 (VARCHAR(70))
+        9,  // CELULAR
+        1,  // NACIONALIDAD
+        6,  // CIUDAD
+        40, // NOMBRECONYUGE
+        8,  // DNICONYUGE
+        1,  // ESTADOCIVIL
+        2,  // CARGAFAMILIAR (INTEGER, max 2 digits in the file)
+        40, // PROFESION (VARCHAR(40))
+        2   // NHIJOS (INTEGER, max 2 digits in the file)
     };
 
 }
